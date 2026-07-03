@@ -11,7 +11,6 @@ import {
   HelpCircle,
   Import,
   Layers,
-  LockKeyhole,
   RefreshCcw,
   RotateCcw,
   Save,
@@ -20,10 +19,16 @@ import {
   ShieldCheck,
   Sparkles,
   Trophy,
-  Unlock,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { topics, type Topic } from "@/lib/topics";
+import {
+  buildInterviewAnswer,
+  buildScenarioAnswer,
+  buildStudyNotes,
+  parseDefinition,
+  topics,
+  type Topic,
+} from "@/lib/topics";
 
 type Mode = "learn" | "interview" | "scenario" | "mcq" | "admin";
 type Confidence = "low" | "medium" | "high";
@@ -32,7 +37,6 @@ type ProgressRecord = {
   quizScore: number;
   completedMcq: number[];
   confidence: Confidence;
-  unlocked: boolean;
   customNotes: string;
 };
 type ProgressState = Record<string, ProgressRecord>;
@@ -43,16 +47,12 @@ const defaultRecord: ProgressRecord = {
   quizScore: 0,
   completedMcq: [],
   confidence: "low",
-  unlocked: false,
   customNotes: "",
 };
 
 function createInitialProgress(): ProgressState {
   return Object.fromEntries(
-    topics.map((topic, index) => [
-      topic.id,
-      { ...defaultRecord, unlocked: index === 0 },
-    ]),
+    topics.map((topic) => [topic.id, { ...defaultRecord }]),
   );
 }
 
@@ -103,6 +103,8 @@ export default function Home() {
   const [selectedAnswers, setSelectedAnswers] = useState<Record<string, number>>({});
   const [importText, setImportText] = useState("");
   const [notice, setNotice] = useState("");
+  const [activeDefinition, setActiveDefinition] = useState(0);
+  const [openScenario, setOpenScenario] = useState<number | null>(0);
 
   useEffect(() => {
     window.localStorage.setItem(storageKey, JSON.stringify(progress));
@@ -126,6 +128,9 @@ export default function Home() {
 
   const completedCount = topics.filter((topic) => topicScore(progress[topic.id] ?? defaultRecord, topic) >= 85).length;
   const currentQuestionKey = `${selectedTopic.id}-mcq`;
+  const definitions = selectedTopic.fundamentals.map(parseDefinition);
+  const activeDefinitionItem = definitions[activeDefinition] ?? definitions[0];
+  const studyNotes = buildStudyNotes(selectedTopic);
 
   function updateTopic(topicId: string, patch: Partial<ProgressRecord>) {
     setProgress((current) => ({
@@ -148,16 +153,6 @@ export default function Home() {
     });
   }
 
-  function unlockNext() {
-    const index = topics.findIndex((topic) => topic.id === selectedTopic.id);
-    const next = topics[index + 1];
-    if (!next) return;
-    updateTopic(next.id, { unlocked: true });
-    setSelectedTopicId(next.id);
-    setMode("learn");
-    setNotice(`${next.title} unlocked.`);
-  }
-
   function resetAll() {
     setProgress(createInitialProgress());
     setSelectedTopicId(topics[0].id);
@@ -166,24 +161,8 @@ export default function Home() {
   }
 
   function resetTopic(topicId: string) {
-    const isFirst = topics[0].id === topicId;
-    updateTopic(topicId, { ...defaultRecord, unlocked: isFirst || progress[topicId]?.unlocked });
+    updateTopic(topicId, { ...defaultRecord });
     setNotice("Topic progress reset.");
-  }
-
-  function unlockAll() {
-    setProgress((current) =>
-      Object.fromEntries(
-        topics.map((topic) => [
-          topic.id,
-          {
-            ...(current[topic.id] ?? defaultRecord),
-            unlocked: true,
-          },
-        ]),
-      ),
-    );
-    setNotice("All topics unlocked.");
   }
 
   function exportProgress() {
@@ -203,7 +182,6 @@ export default function Home() {
   }
 
   const score = topicScore(selectedRecord, selectedTopic);
-  const canUnlockNext = score >= 85 && selectedRecord.confidence === "high";
 
   return (
     <main className="min-h-screen bg-[#050607] text-zinc-50">
@@ -258,26 +236,26 @@ export default function Home() {
             {filteredTopics.map((topic) => {
               const record = progress[topic.id] ?? defaultRecord;
               const topicProgress = topicScore(record, topic);
-              const locked = !record.unlocked;
               const active = topic.id === selectedTopic.id;
               return (
                 <button
                   key={topic.id}
                   onClick={() => {
-                    if (locked) return;
                     setSelectedTopicId(topic.id);
                     setMode("learn");
                     setFlipped(null);
+                    setOpenScenario(0);
+                    setActiveDefinition(0);
                   }}
                   className={`group rounded-lg border p-3 text-left transition ${
                     active
                       ? "border-cyan-300 bg-cyan-300/10"
                       : "border-white/10 bg-white/[0.025] hover:border-white/25 hover:bg-white/[0.05]"
-                  } ${locked ? "cursor-not-allowed opacity-45" : "hover:-translate-y-0.5"}`}
+                  } hover:-translate-y-0.5`}
                 >
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-medium text-white">{topic.title}</span>
-                    {locked ? <LockKeyhole size={15} /> : topicProgress >= 85 ? <Check size={16} /> : <ChevronRight size={16} />}
+                    {topicProgress >= 85 ? <Check size={16} /> : <ChevronRight size={16} />}
                   </div>
                   <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10">
                     <div className="h-full bg-cyan-300 transition-all" style={{ width: `${topicProgress}%` }} />
@@ -377,7 +355,49 @@ export default function Home() {
                 </div>
               </section>
 
-              <ListPanel title="What to know" icon={<Layers size={20} />} items={selectedTopic.fundamentals} />
+              <section className="rounded-lg border border-white/10 bg-white/[0.03] p-5">
+                <div className="flex items-center gap-3 text-cyan-300">
+                  <Layers size={20} />
+                  <h3 className="text-xl font-semibold text-white">What to know</h3>
+                </div>
+                <div className="mt-4 grid gap-2">
+                  {definitions.map((item, index) => (
+                    <button
+                      key={item.term}
+                      onClick={() => setActiveDefinition(index)}
+                      className={`rounded-lg border px-4 py-3 text-left transition hover:-translate-y-0.5 ${
+                        activeDefinition === index
+                          ? "border-cyan-300 bg-cyan-300/10"
+                          : "border-white/10 bg-black/20 hover:border-cyan-300/50"
+                      }`}
+                    >
+                      <span className="block text-sm font-semibold text-white">{item.term}</span>
+                      <span className="mt-1 block text-sm leading-6 text-zinc-400">{item.definition}</span>
+                    </button>
+                  ))}
+                </div>
+              </section>
+
+              <section className="rounded-lg border border-white/10 bg-white/[0.03] p-5">
+                <div className="flex items-center gap-3 text-cyan-300">
+                  <BookOpen size={20} />
+                  <h3 className="text-xl font-semibold text-white">Interactive notes</h3>
+                </div>
+                <div className="mt-4 rounded-lg border border-cyan-300/30 bg-cyan-300/10 p-4">
+                  <p className="text-sm font-semibold text-cyan-100">{activeDefinitionItem.term}</p>
+                  <p className="mt-2 text-sm leading-6 text-zinc-200">{activeDefinitionItem.definition}</p>
+                </div>
+                <ol className="mt-4 grid gap-3">
+                  {studyNotes.map((note, index) => (
+                    <li key={note} className="flex gap-3 text-sm leading-6 text-zinc-300">
+                      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-cyan-300 font-mono text-xs font-semibold text-black">
+                        {index + 1}
+                      </span>
+                      <span>{note}</span>
+                    </li>
+                  ))}
+                </ol>
+              </section>
               <ListPanel title="Commands / actions to practice" icon={<Flame size={20} />} items={selectedTopic.commands} mono />
             </div>
           ) : null}
@@ -392,11 +412,13 @@ export default function Home() {
                 >
                   <p className="font-mono text-xs text-cyan-300">Question {index + 1}</p>
                   <p className="mt-3 text-lg font-medium leading-7 text-white">{question}</p>
-                  <p className="mt-4 text-sm text-zinc-400">
-                    {flipped === index
-                      ? "Answer with: situation, command/evidence, root cause, fix, prevention."
-                      : "Tap for answer structure."}
-                  </p>
+                  {flipped === index ? (
+                    <p className="mt-4 whitespace-pre-line text-sm leading-6 text-zinc-300">
+                      {buildInterviewAnswer(selectedTopic, question, index)}
+                    </p>
+                  ) : (
+                    <p className="mt-4 text-sm text-zinc-400">Tap to show detailed answer.</p>
+                  )}
                 </button>
               ))}
             </CardGrid>
@@ -412,9 +434,18 @@ export default function Home() {
                     </div>
                     <div>
                       <h3 className="text-lg font-semibold text-white">{scenario}</h3>
-                      <p className="mt-3 text-sm leading-6 text-zinc-400">
-                        Practice answer pattern: clarify impact, check user-facing signals, inspect the most likely layer, gather evidence, mitigate first, then explain the permanent fix.
-                      </p>
+                      <button
+                        onClick={() => setOpenScenario(openScenario === index ? null : index)}
+                        className="mt-4 inline-flex h-10 items-center gap-2 rounded-lg border border-white/10 px-3 text-sm font-semibold text-zinc-200 transition hover:-translate-y-0.5 hover:border-cyan-300/60"
+                      >
+                        {openScenario === index ? "Hide detailed response" : "Show detailed response"}
+                        <ChevronRight size={16} />
+                      </button>
+                      {openScenario === index ? (
+                        <p className="mt-4 whitespace-pre-line text-sm leading-6 text-zinc-300">
+                          {buildScenarioAnswer(selectedTopic, scenario, index)}
+                        </p>
+                      ) : null}
                     </div>
                   </div>
                 </article>
@@ -469,7 +500,6 @@ export default function Home() {
                 <div className="mt-5 grid gap-3 sm:grid-cols-2">
                   <AdminButton icon={<RefreshCcw size={17} />} label="Reset all progress" onClick={resetAll} />
                   <AdminButton icon={<RotateCcw size={17} />} label="Reset this topic" onClick={() => resetTopic(selectedTopic.id)} />
-                  <AdminButton icon={<Unlock size={17} />} label="Unlock all topics" onClick={unlockAll} />
                   <AdminButton icon={<Download size={17} />} label="Export progress" onClick={exportProgress} />
                 </div>
               </section>
@@ -514,16 +544,8 @@ export default function Home() {
 
           <footer className="mt-7 flex flex-col justify-between gap-3 border-t border-white/10 pt-5 sm:flex-row sm:items-center">
             <p className="text-sm text-zinc-500">
-              Completion rule: read explanation, score all MCQs, then mark confidence high.
+              Completion rule: read explanation, score all MCQs, then mark confidence high. All topics are always available from the left navigation.
             </p>
-            <button
-              disabled={!canUnlockNext}
-              onClick={unlockNext}
-              className="inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-white/10 px-4 text-sm font-semibold text-zinc-200 transition enabled:hover:-translate-y-0.5 enabled:hover:border-cyan-300 enabled:hover:text-cyan-100 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Unlock next topic
-              <ChevronRight size={17} />
-            </button>
           </footer>
         </section>
       </div>

@@ -18,6 +18,11 @@ export type Topic = {
   mcqs: Mcq[];
 };
 
+type ParsedDefinition = {
+  term: string;
+  definition: string;
+};
+
 const mk = (
   id: string,
   title: string,
@@ -1008,3 +1013,119 @@ export const topics: Topic[] = [
 ];
 
 export const topicMap = new Map(topics.map((topic) => [topic.id, topic]));
+
+const topicFocus: Record<string, string[]> = {
+  linux: [
+    "start by checking service state, recent journal entries, process health, disk and inode pressure, memory, CPU, and network listeners",
+    "use commands such as systemctl, journalctl, ss, df, free, top, lsof, dig, and curl to prove each assumption",
+    "finish with mitigation and prevention: restart only if needed, fix root cause, add monitoring, and document the runbook",
+  ],
+  kubernetes: [
+    "compare desired state with actual state using kubectl get, describe, logs, events, rollout status, and resource metrics",
+    "check probes, requests, limits, image pulls, scheduling, Service endpoints, DNS, Ingress, ConfigMaps, Secrets, and NetworkPolicies",
+    "mitigate with rollback, scaling, traffic removal through readiness, or configuration correction before doing permanent cleanup",
+  ],
+  docker: [
+    "separate image build-time problems from container runtime problems",
+    "inspect Dockerfile layers, user permissions, environment variables, ports, volumes, logs, exit code, and image tags",
+    "prefer small pinned images, non-root users, multi-stage builds, health checks, and reproducible builds",
+  ],
+  ansible: [
+    "frame the answer around idempotency, inventory targeting, variables, modules, handlers, roles, and check mode",
+    "avoid raw shell where an idempotent module exists, and use handlers so services restart only after actual config changes",
+    "roll out safely with --limit, serial, check mode, clear inventories, encrypted variables, and rollback planning",
+  ],
+  helm: [
+    "distinguish chart, values, templates, rendered manifests, and release history",
+    "use helm lint, helm template, helm diff where available, upgrade --install, history, and rollback to control change",
+    "keep charts simple, values explicit, and secrets handled outside plain values files",
+  ],
+  argocd: [
+    "explain Git as desired state and the cluster as live state",
+    "differentiate sync status from health status, and use app diff, sync, history, rollback, pruning, and self-heal carefully",
+    "protect production with projects, RBAC, reviews, separate environments, and clear promotion flow",
+  ],
+  openshift: [
+    "start from Kubernetes basics, then call out OpenShift-specific behavior: projects, routes, SCCs, operators, and image streams",
+    "expect stricter security defaults, especially around root containers, random UIDs, volume permissions, and SCCs",
+    "debug with oc describe, route status, pod events, operator conditions, and permission/SCC evidence",
+  ],
+  prometheus: [
+    "anchor the answer in metrics, labels, scrape targets, exporters, PromQL, alert rules, and Alertmanager",
+    "use rate for counters, histogram_quantile for latency buckets, and aggregations by service/status/namespace",
+    "watch cardinality closely; never add unbounded labels such as user_id, request_id, or raw URL paths",
+  ],
+  grafana: [
+    "design dashboards around operational questions, not decorative graphs",
+    "start with golden signals, then drill down by service, namespace, version, node, and recent deployment annotations",
+    "make dashboards reusable with variables and maintainable with provisioning or version-controlled JSON",
+  ],
+  elk: [
+    "describe the log pipeline: agent or Beat, Logstash parsing/enrichment, Elasticsearch indexing, and Kibana search",
+    "use structured logs with request IDs, timestamps, severity, service name, namespace, and trace correlation",
+    "manage cost and performance through ILM, retention, index templates, shard sizing, and sensitive-data controls",
+  ],
+  elasticsearch: [
+    "reason about cluster health, nodes, indices, shards, replicas, mappings, query patterns, and disk watermarks",
+    "yellow means primaries are available but replicas are missing; red means at least one primary shard is unavailable",
+    "protect operations with snapshots, ILM, shard sizing, mapping discipline, and monitoring for heap, disk, and query latency",
+  ],
+  vault: [
+    "distinguish static KV secrets from dynamic secrets with leases and revocation",
+    "explain auth methods, policies, capabilities, token renewal, audit logging, and Kubernetes service account auth",
+    "never store secrets in Git or logs; rotate leaked credentials and shorten blast radius with dynamic credentials",
+  ],
+  sre: [
+    "connect every answer to measurable reliability: SLIs, SLOs, SLAs, error budgets, incident response, toil, and automation",
+    "good alerts should map to user impact, have an owner, have a runbook, and require action",
+    "post-incident work should be blameless, evidence-based, and produce concrete prevention tasks",
+  ],
+};
+
+export function parseDefinition(item: string): ParsedDefinition {
+  const [term, ...rest] = item.split(":");
+  return {
+    term: term.trim(),
+    definition: rest.join(":").trim() || item,
+  };
+}
+
+export function buildStudyNotes(topic: Topic): string[] {
+  const definitions = topic.fundamentals.map(parseDefinition);
+  return [
+    `${topic.title} interview answers should start with the purpose: ${topic.summary}`,
+    `Core vocabulary to be comfortable with: ${definitions.map((item) => item.term).join(", ")}.`,
+    `When practicing, say the evidence you would collect, the command or UI you would use, and the mitigation you would apply before naming a permanent fix.`,
+    `Strong closing line: explain how you would prevent recurrence with monitoring, automation, safer rollout, documentation, or better defaults.`,
+  ];
+}
+
+export function buildInterviewAnswer(topic: Topic, question: string, index: number): string {
+  const focus = topicFocus[topic.id] ?? topicFocus.sre;
+  const definitions = topic.fundamentals.map(parseDefinition);
+  const primary = definitions[index % definitions.length];
+  const command = topic.commands[index % topic.commands.length];
+
+  return [
+    `A strong answer should first define the concept in operational terms. For ${topic.title}, connect the question to ${primary.term}: ${primary.definition}`,
+    `Then describe the troubleshooting or design flow. I would ${focus[0]}. I would explicitly avoid guessing and move from user impact to platform evidence.`,
+    `Use concrete evidence. A useful command or action here is ${command}. Mention what signal you expect from it, what a healthy result looks like, and what an unhealthy result would imply.`,
+    `Close with prevention. ${focus[2]} This shows you can operate the tool, but also improve reliability after the immediate issue is handled.`,
+    `For this specific question: ${question} Keep the answer structured as definition, evidence, decision, action, and prevention.`,
+  ].join("\n\n");
+}
+
+export function buildScenarioAnswer(topic: Topic, scenario: string, index: number): string {
+  const focus = topicFocus[topic.id] ?? topicFocus.sre;
+  const commandA = topic.commands[index % topic.commands.length];
+  const commandB = topic.commands[(index + 2) % topic.commands.length];
+
+  return [
+    `Scenario: ${scenario}`,
+    `1. Confirm impact. Identify affected users, services, error rate, latency, recent changes, and whether this is ongoing or already recovered.`,
+    `2. Gather evidence. For ${topic.title}, ${focus[1]}. Start with ${commandA}, then use ${commandB} if the first signal points deeper.`,
+    `3. Mitigate first. Reduce blast radius with rollback, restart, traffic shift, scaling, config revert, disabling a bad change, or isolating the failing component. Do not spend too long on perfect root cause while users are still affected.`,
+    `4. Find root cause. Correlate metrics, logs, events, config changes, deployment timing, and dependency status. State what evidence would confirm or reject each hypothesis.`,
+    `5. Prevent recurrence. ${focus[2]} Add or tune alerts only when they map to user impact and have a clear response.`,
+  ].join("\n\n");
+}
